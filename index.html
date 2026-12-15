@@ -1,0 +1,1440 @@
+<!DOCTYPE html>
+<html lang="de" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>GPS & Barcode Dokumentationskamera</title>
+    <!-- Tailwind CSS für modernes, responsives UI -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- JSZip für den Sammel-Download aller aufgenommenen Bilder als ZIP-Archiv -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+    <!-- Google Font: Inter & JetBrains Mono für technische Telemetrie -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+    
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'],
+                        mono: ['JetBrains Mono', 'monospace'],
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        /* Verhindert ungewolltes Pull-to-Refresh und Gummiband-Scrollen auf Mobilgeräten */
+        body {
+            overscroll-behavior-y: none;
+            background-color: #09090b;
+            color: #fafafa;
+            -webkit-tap-highlight-color: transparent;
+        }
+        /* Dezenter Textschatten für optimale Lesbarkeit der Live-Vorschau über hellen Bildbereichen */
+        .telemetry-shadow {
+            text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9), 0 0 8px rgba(0, 0, 0, 0.6);
+        }
+        /* Auslöser-Animation */
+        @keyframes flashEffect {
+            0% { opacity: 0.95; }
+            100% { opacity: 0; }
+        }
+        .camera-flash {
+            animation: flashEffect 0.35s ease-out forwards;
+        }
+        /* Custom Scrollbar für Galerie & Einstellungen */
+        ::-webkit-scrollbar {
+            width: 6px;
+            height: 6px;
+        }
+        ::-webkit-scrollbar-track {
+            background: #18181b;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #3f3f46;
+            border-radius: 9999px;
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col justify-between select-none">
+
+    <!-- Benachrichtigungs-Banner (Toast statt alert()) -->
+    <div id="toast-container" class="fixed top-4 left-1/2 -translate-x-1/2 z-50 flex flex-col gap-2 w-[92%] max-w-md pointer-events-none"></div>
+
+    <!-- Obere Navigations- & Statusleiste -->
+    <header class="bg-zinc-900/95 border-b border-zinc-800 px-3 py-2.5 flex items-center justify-between gap-2 z-20">
+        <div class="flex items-center gap-2 min-w-0">
+            <div class="w-8 h-8 rounded-lg bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center text-emerald-400 shrink-0">
+                <!-- Kamera-Icon -->
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z"/>
+                    <circle cx="12" cy="13" r="3"/>
+                </svg>
+            </div>
+            <div class="truncate">
+                <h1 class="text-sm font-bold tracking-tight text-white truncate">GPS & Barcode Cam</h1>
+                <div class="flex items-center gap-1.5 text-[11px] text-zinc-400">
+                    <span id="gps-status-dot" class="w-2 h-2 rounded-full bg-amber-500 animate-pulse"></span>
+                    <span id="gps-status-text" class="truncate">Suche GPS-Signal...</span>
+                </div>
+            </div>
+        </div>
+
+        <!-- Schnellaktionen oben rechts -->
+        <div class="flex items-center gap-1.5 shrink-0">
+            <!-- iOS Kompass-Freigabe Button (wird bei Bedarf hervorgehoben) -->
+            <button id="btn-compass-perm" onclick="requestOrientationPermission()" title="Kompass-Sensor aktivieren" class="p-2.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 active:scale-95 text-zinc-200 transition flex items-center gap-1 text-xs font-medium">
+                <svg class="w-4 h-4 text-rose-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                    <circle cx="12" cy="12" r="10"/>
+                    <polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/>
+                </svg>
+                <span class="hidden sm:inline">Kompass</span>
+            </button>
+
+            <!-- Einstellungen / Nummerierung & Projekt -->
+            <button onclick="toggleModal('settings-modal', true)" title="Einstellungen & Nummerierung" class="p-2.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 active:scale-95 text-zinc-200 transition flex items-center gap-1.5 text-xs font-medium">
+                <svg class="w-4 h-4 text-emerald-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/>
+                    <circle cx="12" cy="12" r="3"/>
+                </svg>
+                <span id="header-next-id" class="font-mono text-emerald-300 font-semibold">IMG-0001</span>
+            </button>
+        </div>
+    </header>
+
+    <!-- Hauptbereich: Kamera-Sucher mit Live-HUD-Overlay (im Stil des Screenshots) -->
+    <main class="relative flex-1 flex flex-col items-center justify-center bg-black overflow-hidden w-full">
+        
+        <!-- Sucher-Container -->
+        <div id="viewfinder-wrapper" class="relative w-full h-full max-w-4xl flex items-center justify-center overflow-hidden bg-zinc-950">
+            <!-- Live Video Stream -->
+            <video id="camera-video" autoplay playsinline muted class="w-full h-full max-h-[74vh] object-cover"></video>
+
+            <!-- Fallback-Anzeige, falls keine Kamera verfügbar oder blockiert ist -->
+            <div id="camera-fallback" class="hidden absolute inset-0 flex flex-col items-center justify-center p-6 text-center bg-zinc-900/95 z-10">
+                <svg class="w-12 h-12 text-zinc-500 mb-3" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M15.75 10.5l4.72-4.72a.75.75 0 011.28.53v11.38a.75.75 0 01-1.28.53l-4.72-4.72M4.5 18.75h9a2.25 2.25 0 002.25-2.25v-9a2.25 2.25 0 00-2.25-2.25h-9A2.25 2.25 0 002.25 7.5v9a2.25 2.25 0 002.25 2.25z"/>
+                </svg>
+                <p class="text-sm font-semibold text-zinc-200 mb-1">Kamera nicht aktiv</p>
+                <p id="camera-error-msg" class="text-xs text-zinc-400 max-w-xs mb-4">Bitte erlaube den Kamerazugriff im Browser oder wähle ein vorhandenes Foto zum Stempeln aus.</p>
+                <div class="flex flex-wrap justify-center gap-2">
+                    <button onclick="startCamera()" class="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition">
+                        Kamera erneut starten
+                    </button>
+                    <label class="px-4 py-2.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-semibold cursor-pointer transition">
+                        Foto hochladen
+                        <input type="file" id="fallback-file-input" accept="image/*" class="hidden" onchange="handleFileUpload(event)">
+                    </label>
+                </div>
+            </div>
+
+            <!-- Weißer Blitz-Effekt beim Auslösen -->
+            <div id="flash-overlay" class="pointer-events-none absolute inset-0 bg-white opacity-0 z-30"></div>
+
+            <!-- OBERES TELEMETRIE-BANNER (Nach Vorbild des Screenshots: GPS WGS84, Höhe, Kompass) -->
+            <div class="pointer-events-none absolute top-0 inset-x-0 bg-black/55 backdrop-blur-[2px] px-2.5 py-1.5 flex items-center justify-between gap-1.5 text-white z-20 border-b border-white/10">
+                <!-- GPS Pin + WGS84 + Koordinaten -->
+                <div class="flex items-center gap-1 min-w-0">
+                    <svg class="w-4 h-4 text-white shrink-0" fill="currentColor" viewBox="0 0 24 24">
+                        <path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5a2.5 2.5 0 010-5 2.5 2.5 0 010 5z"/>
+                    </svg>
+                    <div class="flex flex-col leading-none text-[9px] text-zinc-300 font-mono shrink-0">
+                        <span>WGS84</span>
+                        <span id="hud-gps-acc">±--m</span>
+                    </div>
+                    <span id="hud-coords" class="font-mono text-xs sm:text-sm font-semibold tracking-tight truncate telemetry-shadow ml-0.5">
+                        51.93500, 8.63131
+                    </span>
+                </div>
+
+                <!-- Höhe über Meeresspiegel (Berg-Symbol + m ±Ym + Wert) -->
+                <div class="flex items-center gap-1 shrink-0">
+                    <svg class="w-4 h-4 text-white shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M3 20l5.5-9 4 6 3.5-5 5 8H3z"/>
+                    </svg>
+                    <div class="flex flex-col leading-none text-[9px] text-zinc-300 font-mono">
+                        <span>m</span>
+                        <span id="hud-alt-acc">±--m</span>
+                    </div>
+                    <span id="hud-alt" class="font-mono text-xs sm:text-sm font-semibold telemetry-shadow">---</span>
+                </div>
+
+                <!-- Kompass-Richtung (Roter Pfeil + °,G + Himmelsrichtung & Grad z.B. W278) -->
+                <div class="flex items-center gap-1 shrink-0">
+                    <svg id="hud-compass-needle" class="w-3.5 h-3.5 text-rose-500 transition-transform duration-150 shrink-0" fill="currentColor" viewBox="0 0 24 24">
+                        <polygon points="12,2 21,21 12,17 3,21"/>
+                    </svg>
+                    <div class="flex flex-col leading-none text-[9px] text-zinc-300 font-mono">
+                        <span>°,G</span>
+                        <span>±11</span>
+                    </div>
+                    <span id="hud-heading" class="font-mono text-xs sm:text-sm font-semibold telemetry-shadow">W278</span>
+                </div>
+            </div>
+
+            <!-- UNTERES DOKUMENTATIONS-BANNER (Zeitstempel, Notiz, Adresse + Live-Barcode & Bildnummer) -->
+            <div class="pointer-events-none absolute bottom-0 inset-x-0 bg-black/65 backdrop-blur-[2px] px-3 py-2 flex items-end justify-between gap-2 text-white z-20 border-t border-white/10">
+                <!-- Linke Spalte: Datum/Uhrzeit + Projekt/Notiz + Adresse + Sekundengenauer Zeitstempel -->
+                <div class="min-w-0 flex-1 space-y-0.5">
+                    <div class="flex items-center gap-2 flex-wrap">
+                        <span id="hud-short-time" class="text-xs sm:text-sm font-semibold tracking-tight telemetry-shadow">15Dez.26 17:20</span>
+                        <span id="hud-note" class="text-xs sm:text-sm font-medium text-zinc-200 truncate telemetry-shadow">Ad-hoc</span>
+                    </div>
+                    <div class="flex items-center gap-1.5 text-[10px] sm:text-xs text-zinc-200 leading-snug">
+                        <span id="hud-address" class="truncate telemetry-shadow">Ermittle Standortadresse...</span>
+                        <span class="text-zinc-400 shrink-0">•</span>
+                        <span id="hud-exact-time" class="font-mono text-[10px] text-zinc-300 shrink-0 telemetry-shadow">15-Dez.-26 17:20:08</span>
+                    </div>
+                </div>
+
+                <!-- Rechte Spalte: Eindeutige Bildnummer + Code-128 Live-Vorschau -->
+                <div class="bg-white text-black px-2 py-1 rounded-md shadow-lg flex flex-col items-center shrink-0">
+                    <canvas id="hud-barcode-canvas" width="120" height="26" class="block max-w-[110px] sm:max-w-[130px] h-6"></canvas>
+                    <span id="hud-image-id" class="font-mono text-[10px] font-bold tracking-wider leading-none mt-0.5 text-zinc-900">IMG-0001</span>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <!-- Untere Steuerleiste (Schnell-Notiz, Kamera-Buttons, Galerie-Vorschau) -->
+    <footer class="bg-zinc-900 border-t border-zinc-800 px-3 py-3 z-20">
+        <div class="max-w-4xl mx-auto flex flex-col gap-3">
+            
+            <!-- Schnell-Eingabezeile für Notiz/Projekt & manuelle Kompass/GPS-Hilfe -->
+            <div class="flex items-center gap-2">
+                <div class="relative flex-1">
+                    <input type="text" id="quick-note-input" value="Ad-hoc" placeholder="Notiz / Projekt / Bauteil..." 
+                        oninput="updateProjectNote(this.value)"
+                        class="w-full bg-zinc-950 border border-zinc-700 focus:border-emerald-500 rounded-xl px-3 py-2 text-xs sm:text-sm text-white placeholder-zinc-500 outline-none transition">
+                    <span class="absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] text-zinc-500 pointer-events-none">Notiz</span>
+                </div>
+
+                <!-- Bild-Datei importieren & stempeln -->
+                <label title="Vorhandenes Foto importieren und stempeln" class="p-2.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 active:scale-95 text-zinc-200 cursor-pointer transition shrink-0 flex items-center gap-1.5 text-xs font-medium">
+                    <svg class="w-4 h-4 text-sky-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"/>
+                    </svg>
+                    <span class="hidden sm:inline">Import</span>
+                    <input type="file" accept="image/*" class="hidden" onchange="handleFileUpload(event)">
+                </label>
+            </div>
+
+            <!-- Haupt-Auslöser-Reihe -->
+            <div class="flex items-center justify-between px-2">
+                <!-- Links: Galerie-Button mit Zähler & Miniaturbild -->
+                <button onclick="toggleModal('gallery-modal', true)" class="relative flex items-center gap-2.5 p-1.5 pr-3 rounded-2xl bg-zinc-800 hover:bg-zinc-700 active:scale-95 transition">
+                    <div id="gallery-thumb-box" class="w-11 h-11 rounded-xl bg-zinc-950 border border-zinc-700 overflow-hidden flex items-center justify-center text-zinc-500">
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+                            <rect x="3" y="3" width="18" height="18" rx="2" ry="2"/>
+                            <circle cx="8.5" cy="8.5" r="1.5"/>
+                            <polyline points="21 15 16 10 5 21"/>
+                        </svg>
+                    </div>
+                    <div class="text-left">
+                        <div class="text-xs font-semibold text-white">Galerie</div>
+                        <div id="gallery-count-label" class="text-[11px] text-zinc-400">0 Fotos</div>
+                    </div>
+                    <span id="gallery-badge" class="hidden absolute -top-1.5 -right-1.5 bg-emerald-500 text-zinc-950 font-bold text-[10px] w-5 h-5 rounded-full flex items-center justify-center shadow">0</span>
+                </button>
+
+                <!-- Mitte: Großer Foto-Auslöser -->
+                <button id="btn-shutter" onclick="capturePhoto()" aria-label="Foto aufnehmen" class="group relative w-16 h-16 rounded-full bg-white p-1 shadow-lg shadow-black/50 active:scale-90 transition flex items-center justify-center">
+                    <div class="w-full h-full rounded-full border-2 border-zinc-900 bg-white group-hover:bg-zinc-100 transition flex items-center justify-center">
+                        <div class="w-12 h-12 rounded-full bg-emerald-500/10 group-active:bg-emerald-500/30 transition"></div>
+                    </div>
+                </button>
+
+                <!-- Rechts: Kamera wechseln (Front / Rückkamera) -->
+                <button onclick="switchCamera()" title="Kamera wechseln (Front/Rück)" class="flex flex-col items-center justify-center w-16 h-12 rounded-2xl bg-zinc-800 hover:bg-zinc-700 active:scale-95 text-zinc-200 transition gap-0.5">
+                    <svg class="w-5 h-5 text-zinc-200" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/>
+                    </svg>
+                    <span class="text-[10px] text-zinc-400 font-medium">Drehen</span>
+                </button>
+            </div>
+        </div>
+    </footer>
+
+    <!-- ===================================================================== -->
+    <!-- MODAL 1: EINSTELLUNGEN (Bildnummer, Präfix, Kompass/GPS-Manuell)       -->
+    <!-- ===================================================================== -->
+    <div id="settings-modal" class="hidden fixed inset-0 z-40 bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
+        <div class="bg-zinc-900 border border-zinc-800 w-full max-w-lg rounded-t-3xl sm:rounded-2xl p-5 space-y-4 max-h-[90vh] overflow-y-auto shadow-2xl">
+            <div class="flex items-center justify-between border-b border-zinc-800 pb-3">
+                <h2 class="text-base font-bold text-white">Kamera- & Barcode-Einstellungen</h2>
+                <button onclick="toggleModal('settings-modal', false)" class="p-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-300">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/>
+                    </svg>
+                </button>
+            </div>
+
+            <!-- Fortlaufende Bildnummer & Präfix -->
+            <div class="space-y-3">
+                <label class="block text-xs font-semibold uppercase tracking-wider text-zinc-400">Fortlaufende Nummerierung & Barcode</label>
+                <div class="grid grid-cols-3 gap-2">
+                    <div>
+                        <span class="block text-[11px] text-zinc-400 mb-1">Präfix</span>
+                        <input type="text" id="set-prefix" value="IMG-" maxlength="12" oninput="saveNumberingSettings()"
+                            class="w-full bg-zinc-950 border border-zinc-700 rounded-xl px-3 py-2 text-sm font-mono text-white outline-none focus:border-emerald-500">
+                    </div>
+                    <div>
+                        <span class="block text-[11px] text-zinc-400 mb-1">Nächste Nr.</span>
+                        <input type="number" id="set-counter" value="1" min="1" oninput="saveNumberingSettings()"
+                            class="w-full bg-zinc-950 border border-zinc-700 rounded-xl px-3 py-2 text-sm font-mono text-white outline-none focus:border-emerald-500">
+                    </div>
+                    <div>
+                        <span class="block text-[11px] text-zinc-400 mb-1">Stellen</span>
+                        <select id="set-digits" onchange="saveNumberingSettings()"
+                            class="w-full bg-zinc-950 border border-zinc-700 rounded-xl px-2.5 py-2 text-sm font-mono text-white outline-none focus:border-emerald-500">
+                            <option value="3">3 (001)</option>
+                            <option value="4" selected>4 (0001)</option>
+                            <option value="5">5 (00001)</option>
+                            <option value="6">6 (000001)</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="flex items-center justify-between bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2">
+                    <span class="text-xs text-zinc-400">Vorschau nächster Code:</span>
+                    <span id="set-preview-id" class="font-mono text-sm font-bold text-emerald-400">IMG-0001</span>
+                </div>
+            </div>
+
+            <!-- GPS & Adresse aktualisieren / Manuelle Korrektur -->
+            <div class="space-y-2.5 pt-2 border-t border-zinc-800">
+                <div class="flex items-center justify-between">
+                    <label class="text-xs font-semibold uppercase tracking-wider text-zinc-400">Standort & Kompass</label>
+                    <button onclick="refreshGPSAndAddress()" class="text-xs text-emerald-400 hover:text-emerald-300 font-medium">
+                        GPS & Adresse neu laden
+                    </button>
+                </div>
+
+                <div class="grid grid-cols-2 gap-2">
+                    <div>
+                        <span class="block text-[11px] text-zinc-400 mb-1">Breitengrad (Lat)</span>
+                        <input type="number" step="0.00001" id="set-lat" onchange="applyManualTelemetry()"
+                            class="w-full bg-zinc-950 border border-zinc-700 rounded-xl px-3 py-2 text-xs font-mono text-white">
+                    </div>
+                    <div>
+                        <span class="block text-[11px] text-zinc-400 mb-1">Längengrad (Lon)</span>
+                        <input type="number" step="0.00001" id="set-lon" onchange="applyManualTelemetry()"
+                            class="w-full bg-zinc-950 border border-zinc-700 rounded-xl px-3 py-2 text-xs font-mono text-white">
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-2 gap-2">
+                    <div>
+                        <span class="block text-[11px] text-zinc-400 mb-1">Höhe (m ü. NN)</span>
+                        <input type="number" id="set-alt" onchange="applyManualTelemetry()"
+                            class="w-full bg-zinc-950 border border-zinc-700 rounded-xl px-3 py-2 text-xs font-mono text-white">
+                    </div>
+                    <div>
+                        <span class="block text-[11px] text-zinc-400 mb-1">Kompass (0–359°)</span>
+                        <input type="number" min="0" max="359" id="set-heading" onchange="applyManualTelemetry()"
+                            class="w-full bg-zinc-950 border border-zinc-700 rounded-xl px-3 py-2 text-xs font-mono text-white">
+                    </div>
+                </div>
+
+                <div>
+                    <span class="block text-[11px] text-zinc-400 mb-1">Adresse (wird automatisch via OSM ermittelt, editierbar)</span>
+                    <input type="text" id="set-address" oninput="applyManualAddress(this.value)"
+                        class="w-full bg-zinc-950 border border-zinc-700 rounded-xl px-3 py-2 text-xs text-white">
+                </div>
+            </div>
+
+            <!-- Bildqualität -->
+            <div class="space-y-2 pt-2 border-t border-zinc-800">
+                <label class="block text-xs font-semibold uppercase tracking-wider text-zinc-400">Ausgabeformat</label>
+                <div class="grid grid-cols-2 gap-2">
+                    <select id="set-format" class="bg-zinc-950 border border-zinc-700 rounded-xl px-3 py-2 text-xs text-white">
+                        <option value="image/jpeg" selected>JPEG (Kompakt, 92%)</option>
+                        <option value="image/png">PNG (Verlustfrei)</option>
+                    </select>
+                    <label class="flex items-center gap-2 bg-zinc-950 border border-zinc-700 rounded-xl px-3 py-2 text-xs text-zinc-200 cursor-pointer">
+                        <input type="checkbox" id="set-auto-download" class="rounded accent-emerald-500">
+                        <span>Sofort-Download</span>
+                    </label>
+                </div>
+            </div>
+
+            <div class="pt-2 flex justify-end">
+                <button onclick="toggleModal('settings-modal', false)" class="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold transition">
+                    Fertig
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ===================================================================== -->
+    <!-- MODAL 2: GALERIE & ZIP-EXPORT                                         -->
+    <!-- ===================================================================== -->
+    <div id="gallery-modal" class="hidden fixed inset-0 z-40 bg-black/85 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
+        <div class="bg-zinc-900 border border-zinc-800 w-full max-w-4xl rounded-t-3xl sm:rounded-2xl p-4 sm:p-5 flex flex-col max-h-[92vh] shadow-2xl">
+            <div class="flex items-center justify-between border-b border-zinc-800 pb-3 shrink-0">
+                <div>
+                    <h2 class="text-base font-bold text-white">Aufgenommene Nachweise</h2>
+                    <p id="modal-gallery-subtitle" class="text-xs text-zinc-400">0 Bilder im aktuellen Sitzungsspeicher</p>
+                </div>
+                <div class="flex items-center gap-2">
+                    <button id="btn-zip-export" onclick="downloadAllAsZip()" class="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 disabled:pointer-events-none text-white text-xs font-semibold flex items-center gap-1.5 transition">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/>
+                        </svg>
+                        <span>Alle als ZIP</span>
+                    </button>
+                    <button onclick="toggleModal('gallery-modal', false)" class="p-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-300">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/>
+                        </svg>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Bilder-Grid -->
+            <div id="gallery-grid" class="flex-1 overflow-y-auto py-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                <!-- Dynamisch befüllt -->
+            </div>
+
+            <div class="pt-3 border-t border-zinc-800 flex items-center justify-between shrink-0">
+                <button id="btn-clear-gallery" onclick="clearGallery()" class="px-3 py-2 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-400 text-xs font-semibold transition">
+                    Galerie leeren
+                </button>
+                <button onclick="toggleModal('gallery-modal', false)" class="px-4 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-semibold transition">
+                    Zurück zur Kamera
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ===================================================================== -->
+    <!-- MODAL 3: VOLLBILD-VORSCHAU EINES AUFGENOMMENEN FOTOS                   -->
+    <!-- ===================================================================== -->
+    <div id="preview-modal" class="hidden fixed inset-0 z-50 bg-black/95 flex flex-col justify-between p-4">
+        <div class="flex items-center justify-between max-w-5xl w-full mx-auto">
+            <div>
+                <h3 id="preview-title" class="text-sm font-mono font-bold text-emerald-400">IMG-0001</h3>
+                <p id="preview-meta" class="text-xs text-zinc-400 truncate max-w-xs sm:max-w-lg"></p>
+            </div>
+            <button onclick="toggleModal('preview-modal', false)" class="p-2.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-white">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/>
+                </svg>
+            </button>
+        </div>
+
+        <div class="flex-1 flex items-center justify-center my-3 overflow-hidden">
+            <img id="preview-img" src="" alt="Vorschau" class="max-w-full max-h-[75vh] rounded-xl border border-zinc-800 shadow-2xl object-contain">
+        </div>
+
+        <div class="flex items-center justify-center gap-3 max-w-5xl w-full mx-auto">
+            <button id="preview-download-btn" class="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold flex items-center gap-2 transition">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/>
+                </svg>
+                <span>Bild herunterladen</span>
+            </button>
+        </div>
+    </div>
+
+    <!-- Unsichtbares Arbeits-Canvas zum Rendern der finalen hochauflösenden Bilder -->
+    <canvas id="capture-canvas" class="hidden"></canvas>
+
+    <!-- ===================================================================== -->
+    <!-- JAVASCRIPT: KAMERA, GPS, KOMPASS, NOMINATIM, CODE-128 & CANVAS        -->
+    <!-- ===================================================================== -->
+    <script>
+        /**
+         * Globaler Anwendungszustand
+         */
+        const state = {
+            stream: null,
+            facingMode: 'environment', // 'environment' (Rückkamera) oder 'user' (Frontkamera)
+            // Telemetrie-Standardwerte (werden durch echte Sensoren überschrieben)
+            lat: 51.93500,
+            lon: 8.63131,
+            accuracy: 25,
+            altitude: 139,
+            altitudeAccuracy: 12,
+            heading: 278, // Grad 0-359
+            hasRealGPS: false,
+            hasRealCompass: false,
+            address: 'Am Brinkhof 2, 33813 Oerlinghausen, DE',
+            lastGeocodedLat: null,
+            lastGeocodedLon: null,
+            isGeocoding: false,
+            note: 'Ad-hoc',
+            // Fortlaufende Nummerierung (im LocalStorage gespeichert)
+            prefix: 'IMG-',
+            counter: 1,
+            digits: 4,
+            // Aufgenommene Bilder im Arbeitsspeicher
+            photos: []
+        };
+
+        /**
+         * Vollständige Code-128 (Code Set B) Encoding-Tabelle (107 Symbole, je 6 Balken/Lücken-Breiten)
+         * Ermöglicht echte, von jedem Handscanner/Smartphone lesbare Barcodes ohne externe Bibliothek.
+         */
+        const CODE128_PATTERNS = [
+            "212222","222122","222221","121223","121322","131222","122213","122312","132212","221213",
+            "221312","231212","112232","122132","122231","113222","123122","123221","223211","221132",
+            "221231","213212","223112","312131","311222","321122","321221","312212","322112","322211",
+            "212123","212321","232121","111323","131123","131321","112313","132113","132311","211313",
+            "231113","231311","112133","112331","132131","113123","113321","133121","313121","211331",
+            "231131","213113","213311","213131","311123","311321","331121","312113","312311","332111",
+            "314111","221411","431111","111224","111422","121124","121421","141122","141221","112214",
+            "112412","122114","122411","142112","142211","241211","221114","413111","241112","134111",
+            "111242","121142","121241","114212","124112","124211","411212","421112","421211","212141",
+            "214121","412121","111143","111341","131141","114113","114311","411113","411311","113141",
+            "114131","311141","411131","211412","211214","211232","2331112" // 104 = Start B, 106 = Stop
+        ];
+
+        /**
+         * Zeichnet einen scannbaren Code-128B Barcode auf ein beliebiges Canvas-Element
+         */
+        function drawCode128(canvas, text, options = {}) {
+            const ctx = canvas.getContext('2d');
+            const bgColor = options.bgColor || '#ffffff';
+            const fgColor = options.fgColor || '#000000';
+            const quietZoneModules = options.quietZone || 6;
+
+            // Start-Code B (Index 104)
+            const codes = [104];
+            let checksum = 104;
+
+            for (let i = 0; i < text.length; i++) {
+                let charCode = text.charCodeAt(i);
+                // Fallback für Zeichen außerhalb ASCII 32..126
+                if (charCode < 32 || charCode > 126) charCode = 45; // '-'
+                const val = charCode - 32;
+                codes.push(val);
+                checksum += val * (i + 1);
+            }
+
+            // Prüfziffer Modulo 103
+            codes.push(checksum % 103);
+            // Stop-Symbol (Index 106)
+            codes.push(106);
+
+            // Modul-String zusammensetzen
+            let patternStr = '';
+            for (const c of codes) {
+                patternStr += CODE128_PATTERNS[c];
+            }
+
+            // Gesamtbreite in Modulen berechnen
+            let totalModules = quietZoneModules * 2;
+            for (let i = 0; i < patternStr.length; i++) {
+                totalModules += parseInt(patternStr[i], 10);
+            }
+
+            const width = canvas.width;
+            const height = canvas.height;
+            const moduleWidth = width / totalModules;
+
+            // Hintergrund füllen
+            ctx.fillStyle = bgColor;
+            ctx.fillRect(0, 0, width, height);
+
+            // Balken zeichnen (gerade Indizes = schwarz, ungerade = weiß)
+            ctx.fillStyle = fgColor;
+            let cursorX = quietZoneModules * moduleWidth;
+
+            for (let i = 0; i < patternStr.length; i++) {
+                const barModules = parseInt(patternStr[i], 10);
+                const barWidth = barModules * moduleWidth;
+                if (i % 2 === 0) {
+                    // Leicht überlappendes Rundungs-Smoothing gegen Subpixel-Lücken
+                    ctx.fillRect(Math.floor(cursorX), 0, Math.ceil(barWidth), height);
+                }
+                cursorX += barWidth;
+            }
+        }
+
+        /**
+         * Toast-Benachrichtigung anzeigen (ersetzt alert())
+         */
+        function showToast(message, type = 'info') {
+            const container = document.getElementById('toast-container');
+            const el = document.createElement('div');
+            const colors = {
+                info: 'bg-zinc-900/95 border-zinc-700 text-zinc-100',
+                success: 'bg-emerald-950/95 border-emerald-500/50 text-emerald-200',
+                warning: 'bg-amber-950/95 border-amber-500/50 text-amber-200',
+                error: 'bg-rose-950/95 border-rose-500/50 text-rose-200'
+            };
+            el.className = `px-4 py-2.5 rounded-xl border shadow-xl text-xs font-medium backdrop-blur-md transition-all duration-300 transform translate-y-0 opacity-100 ${colors[type] || colors.info}`;
+            el.textContent = message;
+            container.appendChild(el);
+
+            setTimeout(() => {
+                el.style.opacity = '0';
+                el.style.transform = 'translateY(-8px)';
+                setTimeout(() => el.remove(), 300);
+            }, 3200);
+        }
+
+        /**
+         * Modals öffnen / schließen
+         */
+        function toggleModal(modalId, show) {
+            const modal = document.getElementById(modalId);
+            if (!modal) return;
+            if (show) {
+                modal.classList.remove('hidden');
+                if (modalId === 'settings-modal') syncSettingsModalFields();
+                if (modalId === 'gallery-modal') renderGalleryModal();
+            } else {
+                modal.classList.add('hidden');
+            }
+        }
+
+        /**
+         * Aktuelle formatierte Bildnummer zurückgeben (z.B. IMG-0001)
+         */
+        function getFormattedImageId() {
+            const numStr = String(state.counter).padStart(state.digits, '0');
+            return `${state.prefix}${numStr}`;
+        }
+
+        /**
+         * Nummerierungs-Einstellungen aus LocalStorage laden
+         */
+        function loadSavedSettings() {
+            try {
+                const saved = JSON.parse(localStorage.getItem('gps_barcode_cam_settings') || '{}');
+                if (typeof saved.prefix === 'string') state.prefix = saved.prefix;
+                if (typeof saved.counter === 'number' && saved.counter >= 1) state.counter = saved.counter;
+                if (typeof saved.digits === 'number') state.digits = saved.digits;
+                if (typeof saved.note === 'string') {
+                    state.note = saved.note;
+                    document.getElementById('quick-note-input').value = saved.note;
+                }
+            } catch (e) {
+                console.warn('LocalStorage konnte nicht gelesen werden:', e);
+            }
+            updateImageIdDisplays();
+        }
+
+        /**
+         * Nummerierungs-Einstellungen speichern
+         */
+        function saveSettingsToStorage() {
+            try {
+                localStorage.setItem('gps_barcode_cam_settings', JSON.stringify({
+                    prefix: state.prefix,
+                    counter: state.counter,
+                    digits: state.digits,
+                    note: state.note
+                }));
+            } catch (e) {
+                console.warn('LocalStorage Speichern fehlgeschlagen:', e);
+            }
+        }
+
+        function saveNumberingSettings() {
+            const prefixInput = document.getElementById('set-prefix').value;
+            const counterVal = parseInt(document.getElementById('set-counter').value, 10);
+            const digitsVal = parseInt(document.getElementById('set-digits').value, 10);
+
+            state.prefix = prefixInput;
+            state.counter = isNaN(counterVal) || counterVal < 1 ? 1 : counterVal;
+            state.digits = isNaN(digitsVal) ? 4 : digitsVal;
+
+            saveSettingsToStorage();
+            updateImageIdDisplays();
+        }
+
+        function updateImageIdDisplays() {
+            const currentId = getFormattedImageId();
+            document.getElementById('header-next-id').textContent = currentId;
+            document.getElementById('hud-image-id').textContent = currentId;
+            const previewEl = document.getElementById('set-preview-id');
+            if (previewEl) previewEl.textContent = currentId;
+
+            // Live-Barcode im Sucher aktualisieren
+            const hudBarcodeCanvas = document.getElementById('hud-barcode-canvas');
+            if (hudBarcodeCanvas) {
+                drawCode128(hudBarcodeCanvas, currentId, { quietZone: 4 });
+            }
+        }
+
+        function updateProjectNote(val) {
+            state.note = val.trim() || 'Ad-hoc';
+            document.getElementById('hud-note').textContent = state.note;
+            saveSettingsToStorage();
+        }
+
+        /**
+         * Kamera starten (mit Fallback auf beliebige verfügbare Kamera)
+         */
+        async function startCamera() {
+            const video = document.getElementById('camera-video');
+            const fallback = document.getElementById('camera-fallback');
+
+            if (state.stream) {
+                state.stream.getTracks().forEach(track => track.stop());
+                state.stream = null;
+            }
+
+            if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                fallback.classList.remove('hidden');
+                document.getElementById('camera-error-msg').textContent = 'Dein Browser unterstützt keinen direkten Kamerazugriff (HTTPS oder localhost erforderlich). Nutze alternativ den Foto-Import.';
+                return;
+            }
+
+            try {
+                const constraints = {
+                    audio: false,
+                    video: {
+                        facingMode: { ideal: state.facingMode },
+                        width: { ideal: 1920 },
+                        height: { ideal: 1080 }
+                    }
+                };
+                state.stream = await navigator.mediaDevices.getUserMedia(constraints);
+                video.srcObject = state.stream;
+                fallback.classList.add('hidden');
+            } catch (err) {
+                console.warn('Kamera-Fehler:', err);
+                fallback.classList.remove('hidden');
+                document.getElementById('camera-error-msg').textContent = `Kamera nicht erreichbar (${err.name || 'Zugriff verweigert'}). Du kannst stattdessen unten ein Bild hochladen.`;
+            }
+        }
+
+        /**
+         * Zwischen Rückkamera und Frontkamera wechseln
+         */
+        function switchCamera() {
+            state.facingMode = state.facingMode === 'environment' ? 'user' : 'environment';
+            startCamera();
+            showToast(state.facingMode === 'environment' ? 'Rückkamera aktiv' : 'Frontkamera aktiv');
+        }
+
+        /**
+         * GPS-Position live überwachen (navigator.geolocation.watchPosition)
+         */
+        function initGeolocation() {
+            if (!('geolocation' in navigator)) {
+                document.getElementById('gps-status-text').textContent = 'GPS nicht unterstützt';
+                return;
+            }
+
+            navigator.geolocation.watchPosition(
+                (pos) => {
+                    const c = pos.coords;
+                    state.hasRealGPS = true;
+                    state.lat = c.latitude;
+                    state.lon = c.longitude;
+                    state.accuracy = c.accuracy ? Math.round(c.accuracy) : 10;
+                    if (typeof c.altitude === 'number' && !isNaN(c.altitude)) {
+                        state.altitude = Math.round(c.altitude);
+                    }
+                    if (typeof c.altitudeAccuracy === 'number' && !isNaN(c.altitudeAccuracy)) {
+                        state.altitudeAccuracy = Math.round(c.altitudeAccuracy);
+                    }
+                    if (typeof c.heading === 'number' && !isNaN(c.heading) && !state.hasRealCompass) {
+                        state.heading = Math.round(c.heading);
+                    }
+
+                    const dot = document.getElementById('gps-status-dot');
+                    dot.className = 'w-2 h-2 rounded-full bg-emerald-400';
+                    document.getElementById('gps-status-text').textContent = `GPS aktiv (±${state.accuracy}m)`;
+
+                    updateTelemetryHUD();
+                    maybeReverseGeocode(state.lat, state.lon);
+                },
+                (err) => {
+                    console.warn('GPS-Warnung:', err.message);
+                    document.getElementById('gps-status-dot').className = 'w-2 h-2 rounded-full bg-amber-500';
+                    document.getElementById('gps-status-text').textContent = 'GPS-Standort manuell/Fallback';
+                },
+                {
+                    enableHighAccuracy: true,
+                    maximumAge: 5000,
+                    timeout: 15000
+                }
+            );
+        }
+
+        /**
+         * Kostenloses Reverse Geocoding über OpenStreetMap Nominatim (ohne API-Key)
+         * Formatiert die Adresse exakt wie im Screenshot: "Straße Hausnummer, PLZ Stadt, Ländercode"
+         */
+        async function maybeReverseGeocode(lat, lon, force = false) {
+            if (state.isGeocoding) return;
+
+            // Nur neu abfragen, wenn sich Position um mehr als ~25 Meter geändert hat
+            if (!force && state.lastGeocodedLat !== null && state.lastGeocodedLon !== null) {
+                const dLat = Math.abs(lat - state.lastGeocodedLat);
+                const dLon = Math.abs(lon - state.lastGeocodedLon);
+                if (dLat < 0.00025 && dLon < 0.00025) return;
+            }
+
+            state.isGeocoding = true;
+            try {
+                const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lon)}&zoom=18&addressdetails=1`;
+                const response = await fetch(url, {
+                    headers: {
+                        'Accept-Language': 'de'
+                    }
+                });
+                if (!response.ok) throw new Error('Geocoding HTTP Fehler');
+                const data = await response.json();
+
+                if (data && data.address) {
+                    const a = data.address;
+                    const road = a.road || a.pedestrian || a.footway || a.suburb || '';
+                    const houseNumber = a.house_number ? ` ${a.house_number}` : '';
+                    const postcode = a.postcode || '';
+                    const city = a.city || a.town || a.village || a.municipality || '';
+                    const countryCode = (a.country_code || 'de').toUpperCase();
+
+                    const streetPart = `${road}${houseNumber}`.trim();
+                    const cityPart = `${postcode} ${city}`.trim();
+
+                    const parts = [streetPart, cityPart, countryCode].filter(Boolean);
+                    if (parts.length > 0) {
+                        state.address = parts.join(', ');
+                        state.lastGeocodedLat = lat;
+                        state.lastGeocodedLon = lon;
+                        updateTelemetryHUD();
+                    }
+                }
+            } catch (e) {
+                console.warn('Nominatim Reverse Geocoding nicht erreichbar:', e);
+            } finally {
+                state.isGeocoding = false;
+            }
+        }
+
+        function refreshGPSAndAddress() {
+            showToast('Aktualisiere GPS & Adresse...');
+            if ('geolocation' in navigator) {
+                navigator.geolocation.getCurrentPosition(
+                    (pos) => {
+                        state.lat = pos.coords.latitude;
+                        state.lon = pos.coords.longitude;
+                        state.accuracy = Math.round(pos.coords.accuracy || 10);
+                        if (pos.coords.altitude !== null) state.altitude = Math.round(pos.coords.altitude);
+                        updateTelemetryHUD();
+                        syncSettingsModalFields();
+                        maybeReverseGeocode(state.lat, state.lon, true);
+                        showToast('Standort aktualisiert', 'success');
+                    },
+                    () => showToast('GPS-Abfrage fehlgeschlagen', 'warning'),
+                    { enableHighAccuracy: true, timeout: 10000 }
+                );
+            } else {
+                maybeReverseGeocode(state.lat, state.lon, true);
+            }
+        }
+
+        /**
+         * Kompass-Ausrichtung (DeviceOrientation API für iOS Safari & Android Chrome)
+         */
+        function handleOrientationEvent(event) {
+            let heading = null;
+            if (typeof event.webkitCompassHeading === 'number') {
+                // iOS Safari liefert direkt magnetischen Kompasskurs (0 = Nord)
+                heading = event.webkitCompassHeading;
+            } else if (event.absolute && typeof event.alpha === 'number') {
+                // Android Chrome absolute Ausrichtung
+                heading = (360 - event.alpha) % 360;
+            } else if (typeof event.alpha === 'number' && !state.hasRealCompass) {
+                heading = (360 - event.alpha) % 360;
+            }
+
+            if (heading !== null && !isNaN(heading)) {
+                state.hasRealCompass = true;
+                state.heading = Math.round(heading) % 360;
+                updateTelemetryHUD();
+            }
+        }
+
+        async function requestOrientationPermission() {
+            if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+                try {
+                    const res = await DeviceOrientationEvent.requestPermission();
+                    if (res === 'granted') {
+                        window.addEventListener('deviceorientation', handleOrientationEvent, true);
+                        showToast('Kompass-Sensor aktiviert', 'success');
+                    } else {
+                        showToast('Kompass-Zugriff abgelehnt', 'warning');
+                    }
+                } catch (e) {
+                    showToast('Kompass konnte nicht aktiviert werden', 'error');
+                }
+            } else {
+                window.addEventListener('deviceorientationabsolute', handleOrientationEvent, true);
+                window.addEventListener('deviceorientation', handleOrientationEvent, true);
+                showToast('Kompass-Sensoren aktiv', 'info');
+            }
+        }
+
+        /**
+         * Gradzahl in Himmelsrichtung + Grad umwandeln (wie im Screenshot: "W278", "N012", "SO135")
+         */
+        function formatCompassHeading(deg) {
+            const normalized = ((Math.round(deg) % 360) + 360) % 360;
+            const dirs = ['N', 'NO', 'O', 'SO', 'S', 'SW', 'W', 'NW'];
+            const idx = Math.round(normalized / 45) % 8;
+            return `${dirs[idx]}${normalized}`;
+        }
+
+        /**
+         * Deutsche Monatskürzel für exakten Zeitstempel im Stil des Screenshots ("15Dez.26 17:20" & "15-Dez.-26 17:20:08")
+         */
+        function getFormattedTimestamps(dateObj = new Date()) {
+            const monthsShort = ['Jan', 'Feb', 'Mär', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez'];
+            const dd = String(dateObj.getDate()).padStart(2, '0');
+            const mmm = monthsShort[dateObj.getMonth()];
+            const yy = String(dateObj.getFullYear()).slice(-2);
+            const hh = String(dateObj.getHours()).padStart(2, '0');
+            const min = String(dateObj.getMinutes()).padStart(2, '0');
+            const ss = String(dateObj.getSeconds()).padStart(2, '0');
+
+            return {
+                shortStamp: `${dd}${mmm}.${yy} ${hh}:${min}`,
+                exactStamp: `${dd}-${mmm}.-${yy} ${hh}:${min}:${ss}`,
+                fileStamp: `${dateObj.getFullYear()}${String(dateObj.getMonth() + 1).padStart(2, '0')}${dd}_${hh}${min}${ss}`
+            };
+        }
+
+        /**
+         * Live-HUD im Sucher aktualisieren
+         */
+        function updateTelemetryHUD() {
+            document.getElementById('hud-coords').textContent = `${state.lat.toFixed(5)}, ${state.lon.toFixed(5)}`;
+            document.getElementById('hud-gps-acc').textContent = `±${state.accuracy}m`;
+            document.getElementById('hud-alt').textContent = `${state.altitude}`;
+            document.getElementById('hud-alt-acc').textContent = `±${state.altitudeAccuracy}m`;
+            document.getElementById('hud-heading').textContent = formatCompassHeading(state.heading);
+            document.getElementById('hud-address').textContent = state.address;
+            document.getElementById('hud-note').textContent = state.note;
+
+            const needle = document.getElementById('hud-compass-needle');
+            if (needle) {
+                needle.style.transform = `rotate(${state.heading}deg)`;
+            }
+        }
+
+        function updateLiveClock() {
+            const ts = getFormattedTimestamps(new Date());
+            document.getElementById('hud-short-time').textContent = ts.shortStamp;
+            document.getElementById('hud-exact-time').textContent = ts.exactStamp;
+        }
+
+        function syncSettingsModalFields() {
+            document.getElementById('set-prefix').value = state.prefix;
+            document.getElementById('set-counter').value = state.counter;
+            document.getElementById('set-digits').value = String(state.digits);
+            document.getElementById('set-preview-id').textContent = getFormattedImageId();
+            document.getElementById('set-lat').value = state.lat.toFixed(5);
+            document.getElementById('set-lon').value = state.lon.toFixed(5);
+            document.getElementById('set-alt').value = state.altitude;
+            document.getElementById('set-heading').value = state.heading;
+            document.getElementById('set-address').value = state.address;
+        }
+
+        function applyManualTelemetry() {
+            const lat = parseFloat(document.getElementById('set-lat').value);
+            const lon = parseFloat(document.getElementById('set-lon').value);
+            const alt = parseInt(document.getElementById('set-alt').value, 10);
+            const head = parseInt(document.getElementById('set-heading').value, 10);
+
+            if (!isNaN(lat)) state.lat = lat;
+            if (!isNaN(lon)) state.lon = lon;
+            if (!isNaN(alt)) state.altitude = alt;
+            if (!isNaN(head)) state.heading = ((head % 360) + 360) % 360;
+
+            updateTelemetryHUD();
+            if (!isNaN(lat) && !isNaN(lon)) {
+                maybeReverseGeocode(state.lat, state.lon, true);
+            }
+        }
+
+        function applyManualAddress(val) {
+            state.address = val;
+            document.getElementById('hud-address').textContent = val;
+        }
+
+        /**
+         * Hilfsfunktion für abgerundete Rechtecke auf dem HTML5 Canvas
+         */
+        function drawRoundRect(ctx, x, y, w, h, r) {
+            ctx.beginPath();
+            ctx.moveTo(x + r, y);
+            ctx.lineTo(x + w - r, y);
+            ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+            ctx.lineTo(x + w, y + h - r);
+            ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+            ctx.lineTo(x + r, y + h);
+            ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+            ctx.lineTo(x, y + r);
+            ctx.quadraticCurveTo(x, y, x + r, y);
+            ctx.closePath();
+        }
+
+        /**
+         * Rendert das Foto inkl. aller GPS-Telemetriedaten, Adresse, Zeitstempel,
+         * eindeutiger Bildnummer und Code-128 Barcode direkt auf ein hochauflösendes Canvas.
+         */
+        function renderStampedImage(sourceElement, imgWidth, imgHeight) {
+            const canvas = document.getElementById('capture-canvas');
+            canvas.width = imgWidth;
+            canvas.height = imgHeight;
+            const ctx = canvas.getContext('2d');
+
+            // 1. Originalbild zeichnen (bei Frontkamera horizontal entzerren/spiegeln)
+            ctx.save();
+            if (sourceElement.tagName === 'VIDEO' && state.facingMode === 'user') {
+                ctx.translate(imgWidth, 0);
+                ctx.scale(-1, 1);
+            }
+            ctx.drawImage(sourceElement, 0, 0, imgWidth, imgHeight);
+            ctx.restore();
+
+            // Skalierungsfaktor basierend auf Bildbreite (für scharfe Schrift auf Handy & Desktop)
+            const scale = Math.max(imgWidth, imgHeight) / 1000;
+            const imageId = getFormattedImageId();
+            const timestamps = getFormattedTimestamps(new Date());
+
+            // =========================================================================
+            // 2. OBERES TELEMETRIE-BANNER (WGS84 GPS, Höhe, Kompass wie im Screenshot)
+            // =========================================================================
+            const topBarH = Math.round(44 * scale);
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.58)';
+            ctx.fillRect(0, 0, imgWidth, topBarH);
+
+            const padX = Math.round(14 * scale);
+            const topCenterY = topBarH / 2;
+
+            // --- Links: GPS Pin + WGS84 + Koordinaten ---
+            ctx.save();
+            const pinX = padX;
+            const pinY = topCenterY;
+            ctx.fillStyle = '#ffffff';
+            ctx.beginPath();
+            ctx.arc(pinX + 6 * scale, pinY - 3 * scale, 5.5 * scale, Math.PI, 0, false);
+            ctx.lineTo(pinX + 6 * scale, pinY + 9 * scale);
+            ctx.closePath();
+            ctx.fill();
+            ctx.fillStyle = '#000000';
+            ctx.beginPath();
+            ctx.arc(pinX + 6 * scale, pinY - 3 * scale, 2.2 * scale, 0, Math.PI * 2);
+            ctx.fill();
+
+            // WGS84 + Genauigkeit
+            const wgsX = pinX + 16 * scale;
+            ctx.fillStyle = '#d4d4d8';
+            ctx.font = `600 ${Math.round(9.5 * scale)}px "JetBrains Mono", monospace`;
+            ctx.textBaseline = 'bottom';
+            ctx.fillText('WGS84', wgsX, topCenterY - 1 * scale);
+            ctx.textBaseline = 'top';
+            ctx.fillText(`±${state.accuracy}m`, wgsX, topCenterY + 1 * scale);
+
+            // Koordinaten-Text
+            const coordX = wgsX + 38 * scale;
+            ctx.fillStyle = '#ffffff';
+            ctx.font = `700 ${Math.round(16.5 * scale)}px "JetBrains Mono", monospace`;
+            ctx.textBaseline = 'middle';
+            ctx.fillText(`${state.lat.toFixed(5)}, ${state.lon.toFixed(5)}`, coordX, topCenterY);
+            ctx.restore();
+
+            // --- Rechts: Kompass-Pfeil + °,G + Kurs (z.B. W278) ---
+            ctx.save();
+            const headingText = formatCompassHeading(state.heading);
+            ctx.font = `700 ${Math.round(16.5 * scale)}px "JetBrains Mono", monospace`;
+            const headingWidth = ctx.measureText(headingText).width;
+
+            const rightEdge = imgWidth - padX;
+            const headingX = rightEdge - headingWidth;
+            ctx.fillStyle = '#ffffff';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(headingText, headingX, topCenterY);
+
+            const degLabelX = headingX - 24 * scale;
+            ctx.fillStyle = '#d4d4d8';
+            ctx.font = `600 ${Math.round(9.5 * scale)}px "JetBrains Mono", monospace`;
+            ctx.textBaseline = 'bottom';
+            ctx.fillText('°,G', degLabelX, topCenterY - 1 * scale);
+            ctx.textBaseline = 'top';
+            ctx.fillText('±11', degLabelX, topCenterY + 1 * scale);
+
+            // Roter Kompass-Pfeil
+            const arrowCenterX = degLabelX - 12 * scale;
+            ctx.save();
+            ctx.translate(arrowCenterX, topCenterY);
+            ctx.rotate((state.heading * Math.PI) / 180);
+            ctx.fillStyle = '#f43f5e';
+            ctx.beginPath();
+            ctx.moveTo(0, -8 * scale);
+            ctx.lineTo(6 * scale, 7 * scale);
+            ctx.lineTo(0, 4 * scale);
+            ctx.lineTo(-6 * scale, 7 * scale);
+            ctx.closePath();
+            ctx.fill();
+            ctx.restore();
+            ctx.restore();
+
+            // --- Mitte/Rechts: Höhe über Meeresspiegel (Berg-Icon + m ±Ym + Wert) ---
+            ctx.save();
+            const altText = `${state.altitude}`;
+            ctx.font = `700 ${Math.round(16.5 * scale)}px "JetBrains Mono", monospace`;
+            const altWidth = ctx.measureText(altText).width;
+            const altX = arrowCenterX - 22 * scale - altWidth;
+
+            ctx.fillStyle = '#ffffff';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(altText, altX, topCenterY);
+
+            const mLabelX = altX - 28 * scale;
+            ctx.fillStyle = '#d4d4d8';
+            ctx.font = `600 ${Math.round(9.5 * scale)}px "JetBrains Mono", monospace`;
+            ctx.textBaseline = 'bottom';
+            ctx.fillText('m', mLabelX, topCenterY - 1 * scale);
+            ctx.textBaseline = 'top';
+            ctx.fillText(`±${state.altitudeAccuracy}m`, mLabelX, topCenterY + 1 * scale);
+
+            // Berg-Silhouette
+            const mtnX = mLabelX - 22 * scale;
+            ctx.strokeStyle = '#ffffff';
+            ctx.lineWidth = Math.max(1.5, 2 * scale);
+            ctx.beginPath();
+            ctx.moveTo(mtnX, topCenterY + 7 * scale);
+            ctx.lineTo(mtnX + 6 * scale, topCenterY - 6 * scale);
+            ctx.lineTo(mtnX + 11 * scale, topCenterY + 2 * scale);
+            ctx.lineTo(mtnX + 14 * scale, topCenterY - 3 * scale);
+            ctx.lineTo(mtnX + 20 * scale, topCenterY + 7 * scale);
+            ctx.stroke();
+            ctx.restore();
+
+            // =========================================================================
+            // 3. UNTERES DOKUMENTATIONS-BANNER + BARCODE & EINDEUTIGE BILDNUMMER
+            // =========================================================================
+            const bottomBarH = Math.round(76 * scale);
+            const bottomBarY = imgHeight - bottomBarH;
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.68)';
+            ctx.fillRect(0, bottomBarY, imgWidth, bottomBarH);
+
+            // --- Rechts unten: Weißes Barcode-Schild mit Code-128 + Bildnummer ---
+            const badgeW = Math.round(195 * scale);
+            const badgeH = Math.round(56 * scale);
+            const badgeX = imgWidth - padX - badgeW;
+            const badgeY = bottomBarY + Math.round((bottomBarH - badgeH) / 2);
+
+            ctx.fillStyle = '#ffffff';
+            drawRoundRect(ctx, badgeX, badgeY, badgeW, badgeH, 6 * scale);
+            ctx.fill();
+
+            // Temporäres Barcode-Canvas erzeugen und auf Haupt-Canvas zeichnen
+            const tempBarcodeCanvas = document.createElement('canvas');
+            tempBarcodeCanvas.width = Math.round((badgeW - 14 * scale) * 2);
+            tempBarcodeCanvas.height = Math.round(32 * scale * 2);
+            drawCode128(tempBarcodeCanvas, imageId, { quietZone: 5 });
+
+            ctx.drawImage(
+                tempBarcodeCanvas,
+                badgeX + 7 * scale,
+                badgeY + 5 * scale,
+                badgeW - 14 * scale,
+                32 * scale
+            );
+
+            // Bildnummer unter dem Barcode
+            ctx.fillStyle = '#09090b';
+            ctx.font = `700 ${Math.round(13 * scale)}px "JetBrains Mono", monospace`;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'bottom';
+            ctx.fillText(imageId, badgeX + badgeW / 2, badgeY + badgeH - 3 * scale);
+            ctx.textAlign = 'left';
+
+            // --- Links unten: Zeitstempel, Notiz/Projekt, Adresse + Sekundengenauer Zeitstempel ---
+            const maxLeftTextW = badgeX - padX - Math.round(14 * scale);
+
+            // Zeile 1: Kurzer Zeitstempel + Notiz (wie "15Dez.26 17:20  Ad-hoc")
+            ctx.fillStyle = '#ffffff';
+            ctx.font = `600 ${Math.round(17 * scale)}px "Inter", sans-serif`;
+            ctx.textBaseline = 'top';
+            const line1Y = bottomBarY + Math.round(12 * scale);
+            const stampW = ctx.measureText(timestamps.shortStamp).width;
+            ctx.fillText(timestamps.shortStamp, padX, line1Y);
+
+            ctx.fillStyle = '#e4e4e7';
+            ctx.font = `500 ${Math.round(17 * scale)}px "Inter", sans-serif`;
+            const noteX = padX + stampW + Math.round(14 * scale);
+            const availNoteW = Math.max(40, maxLeftTextW - (stampW + 14 * scale));
+            ctx.fillText(truncateCanvasText(ctx, state.note, availNoteW), noteX, line1Y);
+
+            // Zeile 2: Adresse + Sekundengenauer Zeitstempel (wie "Am Brinkhof 2, 33813 Oerlinghausen, DE • 15-Dez.-26 17:20:08")
+            const line2Y = bottomBarY + Math.round(42 * scale);
+            ctx.fillStyle = '#d4d4d8';
+            ctx.font = `400 ${Math.round(13.5 * scale)}px "Inter", sans-serif`;
+            const fullLine2 = `${state.address}   •   ${timestamps.exactStamp}`;
+            ctx.fillText(truncateCanvasText(ctx, fullLine2, maxLeftTextW), padX, line2Y);
+
+            return {
+                canvas,
+                imageId,
+                timestamps
+            };
+        }
+
+        function truncateCanvasText(ctx, text, maxWidth) {
+            if (ctx.measureText(text).width <= maxWidth) return text;
+            let truncated = text;
+            while (truncated.length > 3 && ctx.measureText(truncated + '…').width > maxWidth) {
+                truncated = truncated.slice(0, -1);
+            }
+            return truncated + '…';
+        }
+
+        /**
+         * Foto aus dem Live-Kamera-Stream aufnehmen
+         */
+        function capturePhoto() {
+            const video = document.getElementById('camera-video');
+            if (!video || video.readyState < 2 || !video.videoWidth) {
+                showToast('Kein aktives Kamerabild – nutze alternativ "Import" für eigene Fotos.', 'warning');
+                return;
+            }
+
+            // Blitz-Animation auslösen
+            const flash = document.getElementById('flash-overlay');
+            flash.classList.remove('camera-flash');
+            void flash.offsetWidth; // Reflow erzwingen
+            flash.classList.add('camera-flash');
+
+            processAndSaveImageSource(video, video.videoWidth, video.videoHeight);
+        }
+
+        /**
+         * Vorhandenes Foto hochladen und ebenfalls mit GPS, Adresse, Nummer & Barcode stempeln
+         */
+        function handleFileUpload(event) {
+            const file = event.target.files && event.target.files[0];
+            if (!file) return;
+
+            const reader = new FileReader();
+            reader.onload = (e) => {
+                const img = new Image();
+                img.onload = () => {
+                    processAndSaveImageSource(img, img.naturalWidth, img.naturalHeight);
+                };
+                img.src = e.target.result;
+            };
+            reader.readAsDataURL(file);
+            event.target.value = '';
+        }
+
+        /**
+         * Bild verarbeiten, in Galerie speichern, Zähler hochzählen & optional direkt herunterladen
+         */
+        function processAndSaveImageSource(sourceElement, width, height) {
+            const { canvas, imageId, timestamps } = renderStampedImage(sourceElement, width, height);
+            const mimeType = document.getElementById('set-format').value || 'image/jpeg';
+            const ext = mimeType === 'image/png' ? 'png' : 'jpg';
+            const quality = mimeType === 'image/jpeg' ? 0.92 : undefined;
+
+            const dataUrl = canvas.toDataURL(mimeType, quality);
+            const filename = `${imageId}_${timestamps.fileStamp}.${ext}`;
+
+            const photoEntry = {
+                id: imageId,
+                filename,
+                dataUrl,
+                timestamp: timestamps.exactStamp,
+                coords: `${state.lat.toFixed(5)}, ${state.lon.toFixed(5)}`,
+                address: state.address,
+                note: state.note
+            };
+
+            state.photos.unshift(photoEntry);
+
+            // Fortlaufende Nummer automatisch um 1 erhöhen & speichern
+            state.counter += 1;
+            saveSettingsToStorage();
+            updateImageIdDisplays();
+            updateGalleryUI();
+
+            showToast(`Nachweis ${imageId} erstellt!`, 'success');
+
+            // Optionaler Sofort-Download
+            if (document.getElementById('set-auto-download').checked) {
+                triggerDownload(dataUrl, filename);
+            }
+        }
+
+        function triggerDownload(dataUrl, filename) {
+            const link = document.createElement('a');
+            link.href = dataUrl;
+            link.download = filename;
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+        }
+
+        /**
+         * Galerie-Vorschau unten links aktualisieren
+         */
+        function updateGalleryUI() {
+            const count = state.photos.length;
+            document.getElementById('gallery-count-label').textContent = `${count} ${count === 1 ? 'Foto' : 'Fotos'}`;
+
+            const badge = document.getElementById('gallery-badge');
+            const thumbBox = document.getElementById('gallery-thumb-box');
+
+            if (count > 0) {
+                badge.textContent = count;
+                badge.classList.remove('hidden');
+                thumbBox.innerHTML = `<img src="${state.photos[0].dataUrl}" alt="Letztes Foto" class="w-full h-full object-cover">`;
+            } else {
+                badge.classList.add('hidden');
+                thumbBox.innerHTML = `<svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>`;
+            }
+        }
+
+        /**
+         * Galerie-Modal mit allen aufgenommenen Nachweisen rendern
+         */
+        function renderGalleryModal() {
+            const grid = document.getElementById('gallery-grid');
+            const subtitle = document.getElementById('modal-gallery-subtitle');
+            const zipBtn = document.getElementById('btn-zip-export');
+
+            subtitle.textContent = `${state.photos.length} ${state.photos.length === 1 ? 'Nachweis' : 'Nachweise'} bereit zum Export`;
+            zipBtn.disabled = state.photos.length === 0;
+
+            if (state.photos.length === 0) {
+                grid.innerHTML = `
+                    <div class="col-span-full py-12 text-center text-zinc-500">
+                        <p class="text-sm font-medium">Noch keine Bilder aufgenommen.</p>
+                        <p class="text-xs mt-1">Drücke den Auslöser, um dein erstes GPS- & Barcode-Foto zu erstellen.</p>
+                    </div>
+                `;
+                return;
+            }
+
+            grid.innerHTML = state.photos.map((photo, index) => `
+                <div class="bg-zinc-950 border border-zinc-800 rounded-2xl overflow-hidden flex flex-col">
+                    <div class="relative aspect-video bg-black cursor-pointer group" onclick="openPreviewModal(${index})">
+                        <img src="${photo.dataUrl}" alt="${photo.id}" class="w-full h-full object-cover">
+                        <span class="absolute top-2 left-2 bg-black/75 backdrop-blur-sm text-emerald-400 font-mono text-[11px] font-bold px-2 py-0.5 rounded-md border border-white/10">
+                            ${photo.id}
+                        </span>
+                    </div>
+                    <div class="p-3 flex-1 flex flex-col justify-between gap-2">
+                        <div>
+                            <div class="text-xs font-semibold text-white truncate">${photo.note}</div>
+                            <div class="text-[11px] text-zinc-400 truncate mt-0.5">${photo.address}</div>
+                            <div class="text-[10px] font-mono text-zinc-500 mt-0.5">${photo.timestamp} • ${photo.coords}</div>
+                        </div>
+                        <div class="flex items-center gap-2 pt-1">
+                            <button onclick="downloadSinglePhoto(${index})" class="flex-1 py-2 px-3 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/30 text-emerald-300 text-xs font-semibold transition">
+                                Download
+                            </button>
+                            <button onclick="deleteSinglePhoto(${index})" title="Foto löschen" class="p-2 rounded-xl bg-zinc-900 hover:bg-rose-500/20 text-zinc-400 hover:text-rose-400 border border-zinc-800 transition">
+                                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/>
+                                </svg>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            `).join('');
+        }
+
+        function downloadSinglePhoto(index) {
+            const p = state.photos[index];
+            if (!p) return;
+            triggerDownload(p.dataUrl, p.filename);
+        }
+
+        function deleteSinglePhoto(index) {
+            state.photos.splice(index, 1);
+            updateGalleryUI();
+            renderGalleryModal();
+            showToast('Foto entfernt', 'info');
+        }
+
+        function clearGallery() {
+            if (state.photos.length === 0) return;
+            state.photos = [];
+            updateGalleryUI();
+            renderGalleryModal();
+            showToast('Galerie geleert', 'info');
+        }
+
+        function openPreviewModal(index) {
+            const p = state.photos[index];
+            if (!p) return;
+            document.getElementById('preview-title').textContent = p.id;
+            document.getElementById('preview-meta').textContent = `${p.timestamp} • ${p.address}`;
+            document.getElementById('preview-img').src = p.dataUrl;
+            document.getElementById('preview-download-btn').onclick = () => triggerDownload(p.dataUrl, p.filename);
+            toggleModal('preview-modal', true);
+        }
+
+        /**
+         * Alle Bilder aus der Galerie als gemeinsames ZIP-Archiv exportieren
+         */
+        async function downloadAllAsZip() {
+            if (state.photos.length === 0) return;
+            if (typeof JSZip === 'undefined') {
+                showToast('ZIP-Bibliothek konnte nicht geladen werden. Bitte einzeln herunterladen.', 'error');
+                return;
+            }
+
+            showToast('Erstelle ZIP-Archiv...', 'info');
+            try {
+                const zip = new JSZip();
+                // Zusätzlich eine CSV-Übersicht mit allen Bildnummern, GPS-Daten und Adressen beilegen
+                let csvContent = 'Bildnummer;Zeitstempel;Notiz;Breitengrad;Laengengrad;Adresse\n';
+
+                for (const photo of state.photos) {
+                    const base64Data = photo.dataUrl.split(',')[1];
+                    zip.file(photo.filename, base64Data, { base64: true });
+                    const [latStr, lonStr] = photo.coords.split(',').map(s => s.trim());
+                    csvContent += `"${photo.id}";"${photo.timestamp}";"${photo.note.replace(/"/g, '""')}";"${latStr}";"${lonStr}";"${photo.address.replace(/"/g, '""')}"\n`;
+                }
+
+                zip.file('Nachweis_Protokoll.csv', '\uFEFF' + csvContent);
+
+                const blob = await zip.generateAsync({ type: 'blob' });
+                const url = URL.createObjectURL(blob);
+                const ts = getFormattedTimestamps(new Date()).fileStamp;
+                triggerDownload(url, `GPS_Dokumentation_${ts}.zip`);
+                setTimeout(() => URL.revokeObjectURL(url), 5000);
+                showToast('ZIP-Archiv heruntergeladen!', 'success');
+            } catch (e) {
+                console.error(e);
+                showToast('Fehler beim Erstellen des ZIP-Archivs', 'error');
+            }
+        }
+
+        /**
+         * Initialisierung beim Laden der Seite
+         */
+        window.addEventListener('DOMContentLoaded', () => {
+            loadSavedSettings();
+            updateLiveClock();
+            updateTelemetryHUD();
+            setInterval(updateLiveClock, 1000);
+
+            startCamera();
+            initGeolocation();
+
+            // Kompass auf Nicht-iOS-Geräten direkt anhören
+            if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission !== 'function') {
+                window.addEventListener('deviceorientationabsolute', handleOrientationEvent, true);
+                window.addEventListener('deviceorientation', handleOrientationEvent, true);
+            }
+        });
+    </script>
+</body>
+</html>
